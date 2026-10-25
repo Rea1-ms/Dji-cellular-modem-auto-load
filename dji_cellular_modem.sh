@@ -5,6 +5,7 @@ set -e # 若任何命令以非零状态退出，则立即终止脚本。
 readonly VENDOR_ID="2ca3"
 readonly PRODUCT_ID="4006"
 readonly NEW_ID_STRING="2ca3 4006 0 2c7c 0125"
+readonly GENERIC_NEW_ID_PATH="/sys/bus/usb-serial/drivers/generic/new_id"
 
 # --- 辅助函数 ---
 GREEN='\033[0;32m'; YELLOW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
@@ -72,6 +73,18 @@ done
 if [ "$is_already_bound" = false ]; then
     log_action "正在将目标设备绑定至 usbserial 驱动..."
     modprobe -v usbserial "vendor=0x${VENDOR_ID}" "product=0x${PRODUCT_ID}"
+
+    # 驱动已加载时，重新传入设备参数不会生效，需要主动添加识别规则。
+    if [ ! -w "$GENERIC_NEW_ID_PATH" ]; then
+        log_error "通用串口驱动的设备识别入口不可写，请检查内核是否启用通用串口支持。"
+        exit 1
+    fi
+    log_action "正在将目标设备加入通用串口驱动的识别列表..."
+    if ! printf '%s %s\n' "$VENDOR_ID" "$PRODUCT_ID" > "$GENERIC_NEW_ID_PATH"; then
+        log_error "添加目标设备的串口识别规则失败。"
+        exit 1
+    fi
+
     sleep 2 # 等待 udev 事件处理。
 else
     log_info "跳过 usbserial 绑定步骤。"
