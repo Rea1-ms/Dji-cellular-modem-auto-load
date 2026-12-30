@@ -51,13 +51,14 @@ class RelayTests(unittest.TestCase):
         )
         for _ in range(5):
             self.relay.poll(None)
-        header = "大疆短信\n发件人：10010\n时间：2026-10-23T12:34:56+08:00\n\n"
+        header = "【短信】10010\n\n"
+        footer = "\n\n2026-10-23 12:34:56\n香橙派 · 大疆4G"
         self.assertEqual(
             self.sent,
             [
-                header + "验证码 123456",
-                header + "套餐变更\n已生效",
-                header + "二进制短信（Base64 编码）\nAP8=",
+                header + "验证码 123456" + footer,
+                header + "套餐变更\n已生效" + footer,
+                header + "二进制短信（Base64 编码）\nAP8=" + footer,
             ],
         )
         self.assertNotIn("123456", "".join(self.db.iterdump()))
@@ -79,7 +80,11 @@ class RelayTests(unittest.TestCase):
         self.messages["/4"] = dict(sms("通知"), Timestamp="2026-10-23T12:34:57+08:00")
         for _ in range(3):
             self.relay.poll(None)
-        self.assertEqual(self.sent, [app.message(self.messages[p]) for p in ("/2", "/3", "/4")])
+        self.assertEqual(
+            [s.splitlines()[0] for s in self.sent],
+            ["【短信】10010", "【短信】10086", "【短信】10010"],
+        )
+        self.assertIn("2026-10-23 12:34:57", self.sent[-1])
 
     def test_upgrade_keeps_most_advanced_copy(self):
         db = sqlite3.connect(":memory:")
@@ -87,7 +92,8 @@ class RelayTests(unittest.TestCase):
         db.execute("CREATE TABLE progress (id BLOB PRIMARY KEY, parts INTEGER)")
         db.execute("PRAGMA user_version=1")
         self.messages = {"/37": sms("长短信" * 650), "/38": sms("长短信" * 650)}
-        digest = hashlib.sha256(app.message(self.messages["/37"]).encode()).digest()
+        original = "大疆短信\n发件人：10010\n时间：2026-10-23T12:34:56+08:00\n\n" + "长短信" * 650
+        digest = hashlib.sha256(original.encode()).digest()
         for index in range(2):
             db.execute(
                 "INSERT INTO progress VALUES (?, ?)", (digest + index.to_bytes(4, "big"), index + 1)
@@ -95,7 +101,8 @@ class RelayTests(unittest.TestCase):
         relay = app.Relay(db, self.sent.append)
         for _ in range(4):
             relay.poll(None)
-        self.assertEqual([s.splitlines()[0] for s in self.sent], ["大疆短信（3/3）"])
+        self.assertEqual([s.splitlines()[0] for s in self.sent], ["【短信】10010（3/3）"])
+        self.assertEqual(self.sent[0].split("\n\n")[1], original[1800:])
 
     def test_multipart_waits_and_resumes_after_first_chunk(self):
         self.messages["/2"] = sms("尚未收全", state=2)
@@ -109,10 +116,10 @@ class RelayTests(unittest.TestCase):
             relay.poll(None)
         self.assertEqual(
             [s.splitlines()[0] for s in self.sent],
-            ["大疆短信（1/3）", "大疆短信（2/3）", "大疆短信（3/3）"],
+            ["【短信】10010（1/3）", "【短信】10010（2/3）", "【短信】10010（3/3）"],
         )
-        text = "".join(s.split("\n", 1)[1] for s in self.sent)
-        self.assertEqual(text.split("\n\n")[1], "长短信" * 650)
+        text = "".join(s.split("\n\n")[1] for s in self.sent)
+        self.assertEqual(text, "长短信" * 650)
 
     def test_failed_push_does_not_block_other_messages(self):
         self.messages.update({"/2": sms("第一条"), "/3": sms("第一条"), "/4": sms("第二条")})
@@ -189,7 +196,8 @@ class DingTalkTests(unittest.TestCase):
             },
         )
         self.assertEqual(
-            json.loads(body), {"msgtype": "text", "text": {"content": "大疆短信\n正文"}}
+            json.loads(body),
+            {"msgtype": "text", "text": {"content": "大疆短信\n正文"}, "at": {"isAtAll": True}},
         )
 
     @patch.object(app.http.client, "HTTPSConnection")

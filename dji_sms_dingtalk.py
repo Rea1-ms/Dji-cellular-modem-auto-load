@@ -80,7 +80,8 @@ def send(token, secret, content):
         digest = hmac.digest(secret.encode(), f"{timestamp}\n{secret}".encode(), "sha256")
         params.update(timestamp=timestamp, sign=base64.b64encode(digest).decode())
     body = json.dumps(
-        {"msgtype": "text", "text": {"content": content}}, ensure_ascii=False
+        {"msgtype": "text", "text": {"content": content}, "at": {"isAtAll": True}},
+        ensure_ascii=False,
     ).encode()
     conn = http.client.HTTPSConnection("oapi.dingtalk.com", timeout=10)
     try:
@@ -108,7 +109,13 @@ def message(sms):
     text = sms["Text"]
     if sms["Data"]:
         text = "二进制短信（Base64 编码）\n" + base64.b64encode(bytes(sms["Data"])).decode()
-    return f"大疆短信\n发件人：{sms['Number']}\n时间：{sms['Timestamp']}\n\n{text}"
+    return text
+
+
+def notification(sms, text, offset, count):
+    stamp = sms["Timestamp"][:19].replace("T", " ") or "时间未知"
+    part = f"（{offset + 1}/{count}）" if count > 1 else ""
+    return f"【短信】{sms['Number']}{part}\n\n{text}\n\n{stamp}\n香橙派 · 大疆4G"
 
 
 class Relay:
@@ -156,10 +163,12 @@ class Relay:
                         completed.add(key)
                     continue
                 content = message(sms)
-                fingerprint = hashlib.sha256(content.encode()).digest()
+                # 旧版将标题一起计入摘要和分段长度，升级后继续沿用原进度。
+                legacy = f"大疆短信\n发件人：{sms['Number']}\n时间：{sms['Timestamp']}\n\n"
+                fingerprint = hashlib.sha256((legacy + content).encode()).digest()
                 if fingerprint in self.retry:
                     continue
-                count = (len(content) + PART_SIZE - 1) // PART_SIZE
+                count = (len(legacy) + len(content) + PART_SIZE - 1) // PART_SIZE
                 if self.initial:
                     self.save(fingerprint, count)
                     completed.add(key)
@@ -171,10 +180,10 @@ class Relay:
                 if offset >= count:
                     completed.add(key)
                     continue
-                prefix = f"大疆短信（{offset + 1}/{count}）\n" if count > 1 else ""
-                start = offset * PART_SIZE
+                start = offset * PART_SIZE - len(legacy)
+                part = content[max(0, start) : start + PART_SIZE]
                 try:
-                    self.deliver(prefix + content[start : start + PART_SIZE])
+                    self.deliver(notification(sms, part, offset, count))
                 except Unavailable:
                     self.retry[fingerprint] = time.monotonic() + 30
                     raise
