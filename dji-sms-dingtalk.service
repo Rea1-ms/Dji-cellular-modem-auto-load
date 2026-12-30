@@ -1,0 +1,27 @@
+[Unit]
+Description=Forward incoming DJI modem SMS to DingTalk
+Wants=ModemManager.service
+After=ModemManager.service network.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/dji-sms-dingtalk.conf
+ExecStart=/usr/bin/python3 -I -u /usr/local/sbin/dji_sms_dingtalk.py
+Restart=on-failure
+RestartSec=15
+StateDirectory=dji-sms-dingtalk
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

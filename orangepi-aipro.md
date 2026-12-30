@@ -690,6 +690,23 @@ ip -4 route get 223.5.5.5
 
 以后遇到“修改成功但行为没有变化”，先核对当前活动配置的完整名称，再检查配置是否重新激活。本次没有删除或重命名旧配置。
 
+### 9. 能上网，但无线调试地址暂时连不上
+
+本次电脑无法解析香橙派无线地址对应的硬件地址，指定有线网卡连接该地址也超时。路由器仍能通过香橙派上网。在路由器的外网口状态里找到上游网关地址，用这个地址登录香橙派成功。无线恢复后，核对两个地址的远程登录主机指纹，结果一致。
+
+从有线入口查看，板端无线仍连接到带数字后缀的配置，地址没有变化。无线访问在调整省电设置前已经恢复，失联原因尚未确定。
+
+当时图形登录和远程桌面服务均未运行，系统仍处于省电模式。无线连接采用默认配置，网络管理器全局设置为 `wifi.powersave=3`（开启无线省电）。为观察后续稳定性，保留系统省电模式，只对实际使用的无线连接关闭省电。重新激活会短暂断开无线，建议从有线入口操作。
+
+```bash
+nmcli -f NAME,DEVICE connection show --active
+sudo nmcli connection modify "XXXXX_2.4G 1" 802-11-wireless.powersave 2
+sudo nmcli connection up "XXXXX_2.4G 1"
+nmcli -g 802-11-wireless.powersave connection show "XXXXX_2.4G 1"
+```
+
+本次重新激活成功，最后一条返回 disable（该连接已禁用无线省电）。这是保存的配置值，未单独核实驱动的实时省电状态，长期效果待观察。
+
 ## 十三、本次完成和未完成的范围
 
 已经完成：
@@ -713,3 +730,63 @@ ip -4 route get 223.5.5.5
 - 其他模块代际、其他内核或其他路由器上的兼容性。
 
 模块拔插恢复与运营商掉线后的自动重连是不同场景，前者已测，后者尚未单独测试。本次没有刷固件，没有提交或推送仓库修改。
+
+## 十四、把新收到的短信转发到个人钉钉群（可选）
+
+模块仍插在香橙派上，电脑面板不用常开。脚本通过系统已有的调制解调器管理服务读取短信，不占用串口，不修改拨号或共享配置。已在香橙派上验证收件和钉钉推送。实测一条短信可能对应两条相同的接收记录，按发件人、时间和正文去重后，群里只收到一条。
+
+在装有 Python（脚本解释器，3.10 或更新版本）和 SSH（远程登录客户端）的电脑上，也可以从仓库目录直接安装。将下面的用户名和有线网关地址换成自己的。第一条只检查，第二条在检查通过后继续安装。
+
+```bash
+python install_sms.py 用户名@有线网关地址 --check
+python install_sms.py 用户名@有线网关地址
+```
+
+首次连接请核对主机指纹。按提示输入登录密码和板端管理员密码，再填写机器人地址和加签密钥，输入时不会显示。已有配置文件会保留。确认启用后，原有短信转发服务会重新启动。使用以上方法安装成功后，可跳过下面的手动安装步骤。
+
+### 1. 先确认能够收短信（手动安装）
+
+将 dji_sms_dingtalk.py（转发脚本）和 dji-sms-dingtalk.service（启动配置）放在香橙派的同一目录，在该目录执行：
+
+```bash
+sudo apt install python3-dbus
+sudo /usr/bin/python3 -I dji_sms_dingtalk.py --check
+```
+
+给模块的手机卡发一条普通短信，再执行一次第二条命令。已完整接收的条数增加，说明板端能读到新短信。检查时不显示短信正文，不推送，也不改变转发进度。只连接一个标识为 2ca3:4006 的大疆一代模块。
+
+### 2. 配置钉钉群机器人
+
+在只有自己使用的群里[创建自定义机器人](https://open.dingtalk.com/document/dingstart/custom-bot-creation-and-installation)，建议选择加签。所有新收短信都会发到这个群，包含验证码、发件号码和完整正文。群成员变化前请先停用转发。
+
+首次安装时创建仅管理员可读写的配置文件，已有文件可直接用第二条命令编辑：
+
+```bash
+sudo test -e /etc/dji-sms-dingtalk.conf || sudo install -m 600 /dev/null /etc/dji-sms-dingtalk.conf
+sudoedit /etc/dji-sms-dingtalk.conf
+```
+
+配置项沿用[青龙通知脚本](https://github.com/whyour/qinglong/blob/develop/sample/notify.py)的名称。把值填在等号后面，不要把密钥写进仓库。
+
+```ini
+DD_BOT_TOKEN=
+DD_BOT_SECRET=
+```
+
+第一项填写完整的钉钉机器人地址，或只填地址中 access_token（访问令牌）的值。第二项填写加签密钥。未启用加签时留空，若使用自定义关键词，请设为“大疆短信”。加签需要板端系统时间准确。
+
+### 3. 安装并启动
+
+发件人、短信时间和完整正文都相同的记录只转发一次。升级时会沿用原有进度，同一条长短信从已成功发送的最后一段之后继续。
+
+```bash
+sudo install -m 755 dji_sms_dingtalk.py /usr/local/sbin/
+sudo install -m 644 dji-sms-dingtalk.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now dji-sms-dingtalk.service
+sudo journalctl -u dji-sms-dingtalk.service -n 20 --no-pager
+```
+
+第一次看到“已跳过历史短信”后，再发一条普通短信确认群里能收到。服务每 4 秒检查一次，等长短信收全再发，超长内容分段发送，二进制短信转为文本编码。每轮最多发送一条，失败后约 30 秒重试。更改配置后执行 `sudo systemctl restart dji-sms-dingtalk.service`。停止转发并取消自启用 `sudo systemctl disable --now dji-sms-dingtalk.service`。
+
+脚本不删除模块短信，日志不记录号码和正文。/var/lib/dji-sms-dingtalk（进度目录）只保存短信摘要值和已发送段数。服务重启后会补发模块里仍保留的未转发短信，原短信被移除后无法补发。钉钉已收到但响应丢失时，重试可能重复推送。模块存储空间有限，需留意剩余容量。
